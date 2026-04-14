@@ -2,19 +2,24 @@ import asyncio
 import csv
 import json
 import logging
+import os
 import pathlib
 import sys
 
+from dotenv import load_dotenv
 from playwright.async_api import Page, async_playwright
+
+load_dotenv()
 
 DASHBOARD_URL = (
     "https://us-east-1.quicksight.aws.amazon.com/sn/account/vault-network-inteview/dashboards/3b1cdcb4-3d00-4612-9ff3-4940982b2e99"
 )
-USERNAME = "***REMOVED***"
-PASSWORD = "***REMOVED***"
+USERNAME = os.environ["QUICKSIGHT_USERNAME"]
+PASSWORD = os.environ["QUICKSIGHT_PASSWORD"]
 OUTPUT_FILE = "output.json"
 HEADLESS = False
 REQUIRED_FIELDS = {"date", "code", "registrations", "ftds", "state"}
+CLEANUP_CSV_DOWNLOADS = True
 
 CHROME_PROFILE = pathlib.Path(__file__).parent / "chrome_profile"
 CHROME_DOWNLOADS = pathlib.Path(__file__).parent / "downloads"
@@ -74,7 +79,6 @@ async def process_csv(csv_path: pathlib.Path) -> None:
     records = []
     with csv_path.open(newline="", encoding="utf-8-sig") as f:
         for row in csv.DictReader(f):
-            print(row.items())
             col = {k.strip().lower(): v.strip() for k, v in row.items()}
             try:
                 records.append({
@@ -92,7 +96,8 @@ async def process_csv(csv_path: pathlib.Path) -> None:
     log.info(f"Wrote {len(records)} records to {output}")
 
     # clean up csv files
-    pathlib.Path.unlink(csv_path)
+    if CLEANUP_CSV_DOWNLOADS:
+        pathlib.Path.unlink(csv_path)
 
 async def main():
     CHROME_PROFILE.mkdir(exist_ok=True)
