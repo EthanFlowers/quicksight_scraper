@@ -74,6 +74,7 @@ async def process_csv(csv_path: pathlib.Path) -> None:
     records = []
     with csv_path.open(newline="", encoding="utf-8-sig") as f:
         for row in csv.DictReader(f):
+            print(row.items())
             col = {k.strip().lower(): v.strip() for k, v in row.items()}
             try:
                 records.append({
@@ -87,7 +88,7 @@ async def process_csv(csv_path: pathlib.Path) -> None:
                 log.warning(f"Skipping malformed row: {e}")
 
     output = pathlib.Path(__file__).parent / OUTPUT_FILE
-    output.write_text(json.dumps(records, indent=2))
+    output.write_text(json.dumps(records, indent=0))
     log.info(f"Wrote {len(records)} records to {output}")
 
     # clean up csv files
