@@ -1,0 +1,100 @@
+import asyncio
+import logging
+import pathlib
+import sys
+
+from playwright.async_api import Page, async_playwright
+
+DASHBOARD_URL = (
+    "https://us-east-1.quicksight.aws.amazon.com/sn/account/vault-network-inteview/dashboards/3b1cdcb4-3d00-4612-9ff3-4940982b2e99"
+)
+USERNAME = "***REMOVED***"
+PASSWORD = "***REMOVED***"
+OUTPUT_FILE = "output.json"
+HEADLESS = False
+REQUIRED_FIELDS = {"date", "code", "registrations", "ftds", "state"}
+
+CHROME_PROFILE = pathlib.Path(__file__).parent / "chrome_profile"
+CHROME_DOWNLOADS = pathlib.Path(__file__).parent / "downloads"
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger(__name__)
+
+async def login(page: Page) -> None:
+    email_sel = (
+        'input[id="username-input"], input[autocomplete="username"]'    )
+    try:
+        await page.locator(email_sel).first.wait_for(state="visible", timeout=15_000)
+        log.info("Entering email")
+        await page.locator(email_sel).first.fill(USERNAME)
+        await page.locator('button:has-text("next")').first.click()
+        await page.wait_for_load_state("networkidle", timeout=15_000)
+    except Exception:
+        log.warning("Email field did not appear — may already be authenticated")
+
+    password_sel = 'input[type="password"]'
+    try:
+        await page.locator(password_sel).first.wait_for(state="visible", timeout=15_000)
+        log.info("Entering password")
+        await page.locator(password_sel).first.fill(PASSWORD)
+        await page.locator('button:has-text("sign in")').first.click()
+        await page.wait_for_load_state("networkidle", timeout=30_000)
+    except Exception:
+        log.warning("Password field did not appear — may already be authenticated")
+
+    log.info(f"Post-login URL: {page.url}")
+
+async def export_workflow(page: Page) -> None:
+    dashboard_title = page.get_by_text("Sum of Ftds and Sum of Registrations by Code, Date, and State", exact=True)
+    await dashboard_title.wait_for(state="visible", timeout=15_000)
+    await dashboard_title.hover()
+
+    menu_button = page.locator('button[data-automation-id="analysis_visual_dropdown_menu_button"]')
+    await menu_button.first.wait_for(state="visible", timeout=15_000)
+    await menu_button.click()
+
+    export_button = page.locator('li[data-automation-id="dashboard_visual_dropdown_export"]')
+    await export_button.first.wait_for(state="visible", timeout=15_000)
+    await export_button.click()
+    log.info("clicked download CSV")
+
+async def main():
+    CHROME_PROFILE.mkdir(exist_ok=True)
+    CHROME_DOWNLOADS.mkdir(exist_ok=True)
+    
+    async with async_playwright() as p:
+        context = await p.chromium.launch_persistent_context(
+            user_data_dir=CHROME_PROFILE,
+            headless=False,
+            handle_sighup=True,
+            has_touch=False,
+            accept_downloads=True,
+            downloads_path=CHROME_DOWNLOADS
+        )
+        page = await context.new_page()
+
+        try:
+            log.info("Navigating to dashboard")
+            await page.goto(DASHBOARD_URL, wait_until="domcontentloaded")
+            await page.wait_for_load_state("networkidle", timeout=30_000)
+            log.info(f"Landed on: {page.url}")
+
+            if "login" in page.url:
+                log.info("Redirected to login page")
+                await login(page)
+
+            log.info("Waiting for dashboard to fully render")
+            await page.wait_for_load_state("networkidle", timeout=60_000)
+            await asyncio.sleep(5)
+            
+            export_workflow(page)
+        
+        except Exception as e:
+            log.error(f"Fatal error: {e}", exc_info=True)
+            sys.exit(1)
+        finally:
+            await context.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
