@@ -1,4 +1,6 @@
 import asyncio
+import csv
+import json
 import logging
 import pathlib
 import sys
@@ -44,7 +46,7 @@ async def login(page: Page) -> None:
 
     log.info(f"Post-login URL: {page.url}")
 
-async def export_workflow(page: Page) -> None:
+async def export_workflow(page: Page) -> pathlib.Path:
     dashboard_title = page.get_by_text("Sum of Ftds and Sum of Registrations by Code, Date, and State", exact=True)
     await dashboard_title.wait_for(state="visible", timeout=15_000)
     await dashboard_title.hover()
@@ -55,8 +57,41 @@ async def export_workflow(page: Page) -> None:
 
     export_button = page.locator('li[data-automation-id="dashboard_visual_dropdown_export"]')
     await export_button.first.wait_for(state="visible", timeout=15_000)
-    await export_button.click()
-    log.info("clicked download CSV")
+
+    async with page.expect_download() as download_info:
+        # Perform the action that initiates download
+        await export_button.click()
+        log.info("clicked download CSV, waiting for download")
+    download = await download_info.value
+
+    csv_download = CHROME_DOWNLOADS / download.suggested_filename
+    log.info(f"saving to {csv_download}")
+    await download.save_as(csv_download)    
+
+    return csv_download
+
+async def process_csv(csv_path: pathlib.Path) -> None:
+    records = []
+    with csv_path.open(newline="", encoding="utf-8-sig") as f:
+        for row in csv.DictReader(f):
+            col = {k.strip().lower(): v.strip() for k, v in row.items()}
+            try:
+                records.append({
+                    "date": col["date"].split()[0],
+                    "code": col["code"],
+                    "registrations": int(col["registrations"].replace(",", "")),
+                    "ftds": int(col["ftds"].replace(",", "")),
+                    "state": col["state"],
+                })
+            except (KeyError, ValueError) as e:
+                log.warning(f"Skipping malformed row: {e}")
+
+    output = pathlib.Path(__file__).parent / OUTPUT_FILE
+    output.write_text(json.dumps(records, indent=2))
+    log.info(f"Wrote {len(records)} records to {output}")
+
+    # clean up csv files
+    pathlib.Path.unlink(csv_path)
 
 async def main():
     CHROME_PROFILE.mkdir(exist_ok=True)
@@ -87,8 +122,10 @@ async def main():
             await page.wait_for_load_state("networkidle", timeout=60_000)
             await asyncio.sleep(5)
             
-            export_workflow(page)
+            csv_path = await export_workflow(page)
         
+            await process_csv(csv_path)
+
         except Exception as e:
             log.error(f"Fatal error: {e}", exc_info=True)
             sys.exit(1)
