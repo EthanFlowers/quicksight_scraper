@@ -8,6 +8,7 @@ import sys
 
 from dotenv import load_dotenv
 from playwright.async_api import Page, async_playwright
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 load_dotenv()
 
@@ -120,16 +121,26 @@ async def main():
             await page.wait_for_load_state("networkidle", timeout=30_000)
             log.info(f"Landed on: {page.url}")
 
-            if "login" in page.url:
+            if "signin" in page.url:
                 log.info("Redirected to login page")
                 await login(page)
 
+            # sometimes need to close this  
+            welcome_modal = page.locator('button[data-automation-id="welcome-modal-close-btn"]')
+            try:
+                await welcome_modal.wait_for(state="visible", timeout=10_000)
+                await welcome_modal.click()
+            except PlaywrightTimeoutError:
+                log.info("no welcome modal")
+
             log.info("Waiting for dashboard to fully render")
-            await page.wait_for_load_state("networkidle", timeout=60_000)
+            await page.wait_for_load_state("networkidle", timeout=30_000)
             await asyncio.sleep(5)
             
+            # download our csv
             csv_path = await export_workflow(page)
         
+            # process our csv to json
             await process_csv(csv_path)
 
         except Exception as e:
